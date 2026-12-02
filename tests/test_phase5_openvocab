@@ -1,0 +1,40 @@
+import sys
+import os
+import torch
+
+sys.path.insert(0, os.path.abspath("src"))
+
+from model_hybrid import HybridGeoF2ParaNet
+from open_vocab import OpenVocabGeoSegmenter
+
+
+def test_open_vocab_arbitrary_queries_and_vram():
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    backbone = HybridGeoF2ParaNet(in_channels=6, num_classes=5).to(device)
+    ov_model = OpenVocabGeoSegmenter(backbone).to(device)
+
+    custom_queries = [
+        "dense urban buildings",
+        "dry sandy riverbed",
+        "green agricultural cropland",
+        "rocky mountain ridge",
+    ]
+    text_embeds = ov_model.encode_text_queries(custom_queries, device)
+    assert text_embeds.shape == (4, 512)
+
+    local_img = torch.randn(4, 6, 256, 256, device=device)
+    global_ctx = torch.randn(4, 6, 128, 128, device=device)
+
+    if device.type == "cuda":
+        torch.cuda.reset_peak_memory_stats()
+
+    with torch.amp.autocast("cuda", enabled=(device.type == "cuda")):
+        logits = ov_model(local_img, global_ctx, text_embeds, refine=True)
+
+    assert logits.shape == (4, 4, 256, 256), f"Unexpected OV logits shape: {logits.shape}"
+    assert torch.isfinite(logits).all(), "Non-finite values in Open-Vocabulary logits"
+
+    if device.type == "cuda":
+        peak_mb = torch.cuda.max_memory_allocated() / (1024 ** 2)
+        print(f"\n[VRAM Check] OpenVocabGeoSegmenter (batch=4, FP16) peak VRAM: {peak_mb:.1f} MB")
+        assert peak_mb < 5200, f"Peak VRAM {peak_mb:.1f} MB exceeds safe 6GB budget!"
