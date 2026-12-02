@@ -182,10 +182,11 @@ class CrossFrequencyPLATLoss(nn.Module):
         loss_cfb = 0.5 * (self._seg_loss(hf_logits, effective_targets) + self._seg_loss(lf_logits, effective_targets))
 
         # 3. Cross-Frequency Alignment Loss (symmetric KL between HF & LF probability maps)
+        valid_mask = (targets != self.ignore_index)
         p_hf = torch.softmax(hf_logits, dim=1).clamp(min=1e-6)
         p_lf = torch.softmax(lf_logits, dim=1).clamp(min=1e-6)
-        kl_hf_lf = F.kl_div(p_hf.log(), p_lf.detach(), reduction="batchmean")
-        kl_lf_hf = F.kl_div(p_lf.log(), p_hf.detach(), reduction="batchmean")
+        kl_hf_lf = F.kl_div(p_hf.log(), p_lf.detach(), reduction="none").sum(dim=1)[valid_mask].mean()
+        kl_lf_hf = F.kl_div(p_lf.log(), p_hf.detach(), reduction="none").sum(dim=1)[valid_mask].mean()
         loss_cfa = 0.5 * (kl_hf_lf + kl_lf_hf)
 
         total_loss = loss_main + self.cfb_weight * loss_cfb + self.cfa_weight * loss_cfa
